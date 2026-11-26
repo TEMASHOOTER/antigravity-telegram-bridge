@@ -76,6 +76,27 @@ class TelegramClient:
             raise ValueError(f"Ошибка токена Telegram: {data.get('description')}")
         return data.get("result", {})
 
+    async def _post_with_rate_limit(self, url: str, **kwargs) -> dict:
+        """Retry explicit API rate limits twice; never blindly retry network errors."""
+        for attempt in range(3):
+            response = await self.client.post(url, **kwargs)
+            data = response.json()
+            if data.get("error_code") != 429 or attempt == 2:
+                return data
+            delay = data.get("parameters", {}).get("retry_after", 3)
+            await asyncio.sleep(max(1, float(delay)))
+        return data
+
+    def _safe_error(self, error: Exception) -> str:
+        return str(error).replace(self.token, "[REDACTED]") if self.token else str(error)
+
+    @staticmethod
+    def _is_format_error(data: dict) -> bool:
+        description = data.get("description", "").lower()
+        return data.get("error_code") == 400 and any(
+            word in description for word in ("parse entities", "entity", "entities", "parse_mode")
+        )
+
     async def get_updates(self, offset: int = 0, timeout: int = 25) -> List[Dict[str, Any]]:
         """Получает новые обновления через Long Polling с устойчивой обработкой сбоев."""
         url = f"{self.base_url}/getUpdates"
@@ -88,9 +109,10 @@ class TelegramClient:
             err_code = data.get("error_code", resp.status_code)
             desc = data.get("description", "Unknown API error")
             print(f"[Telegram API Error {err_code}]: {desc}")
-            await asyncio.sleep(3)
+            delay = data.get("parameters", {}).get("retry_after", 3) if err_code == 429 else 3
+            await asyncio.sleep(max(1, float(delay)))
         except httpx.RequestError as e:
-            print(f"[Telegram Polling Warning]: {e}")
+            print(f"[Telegram Polling Warning]: {self._safe_error(e)}")
             await asyncio.sleep(2)
         except (ValueError, KeyError) as e:
             print(f"[Telegram Invalid Response]: {e}")
@@ -130,17 +152,15 @@ class TelegramClient:
                 payload["reply_markup"] = reply_markup
 
             try:
-                resp = await self.client.post(url, json=payload)
-                data = resp.json()
-                if not data.get("ok"):
+                data = await self._post_with_rate_limit(url, json=payload)
+                if not data.get("ok") and parse_mode and self._is_format_error(data):
                     payload.pop("parse_mode", None)
-                    resp2 = await self.client.post(url, json=payload)
-                    data2 = resp2.json()
-                    if not data2.get("ok"):
-                        print(f"[Telegram Send Message Error]: {data2.get('description')}")
-                        return False
+                    data = await self._post_with_rate_limit(url, json=payload)
+                if not data.get("ok"):
+                    print(f"[Telegram Send Message Error]: {data.get('description')}")
+                    return False
             except Exception as e:
-                print(f"[Telegram Send Message Error]: {e}")
+                print(f"[Telegram Send Message Error]: {self._safe_error(e)}")
                 return False
         return True
 
@@ -168,23 +188,21 @@ class TelegramClient:
             if parse_mode and caption:
                 data["parse_mode"] = parse_mode
 
-            resp = await self.client.post(
+            res_json = await self._post_with_rate_limit(
                 url,
                 data=data,
                 files={"photo": (filename, photo_bytes, "image/png")},
             )
-            res_json = resp.json()
             if res_json.get("ok"):
                 return True
 
-            if "parse_mode" in data:
+            if "parse_mode" in data and self._is_format_error(res_json):
                 data.pop("parse_mode")
-                resp2 = await self.client.post(
+                res_json2 = await self._post_with_rate_limit(
                     url,
                     data=data,
                     files={"photo": (filename, photo_bytes, "image/png")},
                 )
-                res_json2 = resp2.json()
                 if res_json2.get("ok"):
                     return True
                 print(f"[Telegram Send Photo Error]: {res_json2.get('description')}")
@@ -192,5 +210,5 @@ class TelegramClient:
                 print(f"[Telegram Send Photo Error]: {res_json.get('description')}")
             return False
         except Exception as e:
-            print(f"[Telegram Send Photo Error]: {e}")
+            print(f"[Telegram Send Photo Error]: {self._safe_error(e)}")
             return False

@@ -1,4 +1,5 @@
 @echo off
+cd /d "%~dp0"
 title Antigravity Remote Bridge
 
 if exist "%LOCALAPPDATA%\Programs\Python\Python314\python.exe" goto :use_local_python

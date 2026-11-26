@@ -32,6 +32,7 @@ def load_config() -> dict:
         default_config = {
             "telegram_bot_token": "YOUR_TELEGRAM_BOT_TOKEN_HERE",
             "allowed_chat_ids": [],
+            "enable_exec": False,
             "mode": "gui",
             "antigravity_window_title": "Antigravity",
             "auto_screenshot_after_send": True,
@@ -85,7 +86,7 @@ async def handle_message(
         return
 
     allowed_ids = state["allowed_ids"]
-    if allowed_ids and user_id not in allowed_ids:
+    if user_id not in allowed_ids:
         raw_text = (message.get("text") or "").strip()
         print(f"⚠️ Отклонен запрос от неавторизованного ID {user_id} ({user_name}): '{raw_text}'")
         await client.send_message(
@@ -94,17 +95,6 @@ async def handle_message(
             "Добавьте этот ID в список `allowed_chat_ids` в файле `config.json` на ноутбуке.",
         )
         return
-
-    if not allowed_ids:
-        allowed_ids.add(user_id)
-        config["allowed_chat_ids"] = list(allowed_ids)
-        save_config(config)
-        print(f"🔒 Авторизован первый пользователь: {user_name} (ID: {user_id}). Сохранено в config.json.")
-        await client.send_message(
-            chat_id,
-            f"🎉 *Добро пожаловать, {user_name}!* Ваш ID `{user_id}` автоматически сохранен как владелец ноутбука.",
-            reply_markup=get_main_keyboard(),
-        )
 
     text = (message.get("text") or "").strip()
     if not text:
@@ -178,11 +168,7 @@ async def handle_message(
         )
 
     elif text == "/windows":
-        wins = (
-            await asyncio.to_thread(list_matching_windows, "Antigravity")
-            or await asyncio.to_thread(list_matching_windows, "Gemini")
-            or await asyncio.to_thread(list_matching_windows, "Code")
-        )
+        wins = await asyncio.to_thread(list_matching_windows, state["window_title"])
         if wins:
             list_str = "\n".join([f"• `{t}` (HWND: {h})" for h, t in wins])
             await client.send_message(chat_id, f"🪟 *Найденные окна IDE:*\n{list_str}")
@@ -196,6 +182,9 @@ async def handle_message(
         )
 
     elif text.startswith("/exec "):
+        if config.get("enable_exec") is not True:
+            await client.send_message(chat_id, "⛔ PowerShell отключен. Для включения задайте enable_exec: true в config.json на ноутбуке и перезапустите бот.")
+            return
         cmd = text[6:].strip()
         if not cmd:
             await client.send_message(chat_id, "ℹ️ Укажите команду после `/exec `. ")
@@ -241,7 +230,7 @@ async def main(config: dict):
     print("\n" + "=" * 60)
     print("🚀 Antigravity Remote Bridge запускается...")
     print(f"Режим по умолчанию: {state['mode'].upper()}")
-    print(f"Разрешенные User ID: {list(state['allowed_ids']) if state['allowed_ids'] else 'Все (первый написавший)'}")
+    print(f"Разрешенные User ID: {list(state['allowed_ids']) if state['allowed_ids'] else 'Нет. Добавьте свой Telegram ID в config.json.'}")
     print("=" * 60)
 
     async with TelegramClient(token) as client:

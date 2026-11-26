@@ -1,4 +1,5 @@
 @echo off
+cd /d "%~dp0"
 title Install Dependencies - Antigravity Remote Bridge
 
 if exist "%LOCALAPPDATA%\Programs\Python\Python314\python.exe" goto :install_local_python
@@ -30,6 +31,11 @@ python -m pip install -r requirements.txt
 goto :done
 
 :done
+if errorlevel 1 (
+    echo [ERROR] Dependency installation failed.
+    pause
+    exit /b 1
+)
 echo.
 echo [DONE] Setup finished.
 pause

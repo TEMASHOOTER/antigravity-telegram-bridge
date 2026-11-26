@@ -202,13 +202,13 @@ def send_to_antigravity_gui(
 
     windows = list_matching_windows(window_keyword)
     if not windows:
-        windows = list_matching_windows("Gemini") or list_matching_windows("Code")
-
-    if not windows:
         return False, (
             f"❌ Окно со словом '{window_keyword}' не найдено на рабочем столе. "
             "Убедитесь, что Antigravity IDE запущена."
         ), None
+
+    if len(windows) != 1:
+        return False, "⚠️ Найдено несколько окон. Уточните antigravity_window_title в config.json.", None
 
     hwnd, title = windows[0]
 
@@ -217,6 +217,8 @@ def send_to_antigravity_gui(
 
     bring_window_to_front(hwnd)
     time.sleep(0.3)
+    if win32gui.GetForegroundWindow() != hwnd:
+        return False, "❌ Не удалось активировать окно IDE. Ввод отменен.", None
     simulate_paste_and_enter()
 
     screenshot_file = None

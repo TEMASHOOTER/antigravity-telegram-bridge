@@ -123,6 +123,8 @@ def execute_shell(command: str, timeout: int = 30) -> str:
         output = stdout_text
         if stderr_text:
             output = (output + "\n" if output else "") + "[STDERR]:\n" + stderr_text
+        if res.returncode != 0:
+            return f"❌ PowerShell завершился с кодом {res.returncode}.\n{output}".strip()
         if not output:
             output = "Команда выполнена успешно (вывод пуст)."
         return output
